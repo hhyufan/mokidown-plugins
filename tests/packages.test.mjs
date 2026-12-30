@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { resolve } from 'node:path';
+
 import { verifyPluginPackage } from '../node_modules/@mokidown/sdk/shared/plugin-package.mjs';
 import { mountTestPlugin } from '../plugins/novelaiv5-prompt/tests/host.mjs';
 
@@ -19,8 +19,21 @@ for (const item of catalog) {
   });
 }
 
+/** 读取目录当前指向的实际安装包，避免用测试项目自己的 SDK 重打包后掩盖错误。 */
+async function published(id) {
+  const item = catalog.find(entry => entry.id === id);
+  return JSON.parse(await readFile('packages/' + new URL(item.url).pathname.split('/').at(-1), 'utf8'));
+}
+
+test('发布的绘制插件能注册使用宿主配色的语言规则', async t => {
+  const host = await mountTestPlugin(t, await published('community.novelaiv5.prompt'), method =>
+    method === 'configuration.get' ? { maxRatingLevel: 'G' } : true);
+  const language = await host.waitFor('language.register');
+  assert.ok(language.tokenRules.some(rule => rule.role));
+});
+
 test('sync registers its commands before a workspace is configured', async t => {
-  const host = await mountTestPlugin(t, resolve('plugins/incremental-sync'), method => {
+  const host = await mountTestPlugin(t, await published('mokidown.incremental-sync'), method => {
     if (method === 'context') return {};
     if (method === 'editor.listDocuments') return [];
     assert.notEqual(method, 'net.request');

@@ -28,9 +28,9 @@
   {
     "id": "community.novelaiv5.prompt",
     "name": "NovelAI V5 提示词工坊",
-    "version": "1.3.0",
-    "url": "https://raw.githubusercontent.com/hhyufan/mokidown-plugins/main/packages/community.novelaiv5.prompt-1.3.0-8bff1ee53118d370.mokiplugin.json",
-    "sha256": "8bff1ee53118d370fb393c90c94ebd55be10340813df30e7bbb12e53169574a0",
+    "version": "1.4.0",
+    "url": "https://raw.githubusercontent.com/hhyufan/mokidown-plugins/main/packages/community.novelaiv5.prompt-1.4.0-0fb111c62dec1acb.mokiplugin.json",
+    "sha256": "0fb111c62dec1acb55b47f68a38d8bb6c66819570f8854e62b6f3d44947bc1ec",
     "checksumMode": "canonical-json-v1",
     "permissions": [
       "editor.read",

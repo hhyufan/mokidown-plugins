@@ -5,9 +5,9 @@ import assert from 'node:assert/strict';
 const sdk = import.meta.resolve('@mokidown/sdk');
 const { packagePlugin } = await import(new URL('../../scripts/lib/package-plugin.mjs', sdk));
 
-// 运行本地受信任的测试样例，经过真实打包、握手与结构化克隆。
+/** 通过真实消息握手运行本地插件。传入已构建的清单时直接验证将要发布的代码。 */
 export async function mountTestPlugin(t, directory, respond) {
-  const { manifest } = await packagePlugin(directory);
+  const manifest = typeof directory === 'string' ? (await packagePlugin(directory)).manifest : directory;
   const ready = [];
   const window = Object.assign(new EventTarget(), {
     parent: { postMessage: (message) => ready.push(message.type) },
