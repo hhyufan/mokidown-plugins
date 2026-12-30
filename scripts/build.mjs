@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
-import { resolve, basename } from 'node:path';
-import { verifyPluginPackage } from '../node_modules/@mokidown/sdk/shared/plugin-package.mjs';
+import { resolve, basename, dirname } from 'node:path';
+import { findPackageJSON } from 'node:module';
+import { pathToFileURL } from 'node:url';
 
 const root = resolve(import.meta.dirname, '..');
-const cli = resolve(root, 'node_modules/@mokidown/sdk/bin/tools.mjs');
 const base = 'https://raw.githubusercontent.com/hhyufan/mokidown-plugins/main';
 const catalog = [];
 const checksums = [];
@@ -15,6 +15,10 @@ const checksum = (name, text) =>
 for (const name of (await readdir(resolve(root, 'plugins'))).sort()) {
   const project = resolve(root, 'plugins', name);
   const meta = JSON.parse(await readFile(resolve(project, 'package.json'), 'utf8'));
+  // 各工作区可依赖不同版本的 SDK，打包器与校验器都应取自当前插件。
+  const sdk = dirname(findPackageJSON('@mokidown/sdk', resolve(project, 'package.json')));
+  const cli = resolve(sdk, 'bin/tools.mjs');
+  const { verifyPluginPackage } = await import(pathToFileURL(resolve(sdk, 'shared/plugin-package.mjs')));
   const output = execFileSync(process.execPath, [cli, 'build', project, resolve(root, 'packages')], { encoding: 'utf8' });
   const file = 'packages/' + basename(output.split(/\r?\n/)[0]);
   const text = await readFile(resolve(root, file), 'utf8');
