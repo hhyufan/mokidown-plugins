@@ -1,0 +1,15 @@
+{
+  "name": "mokidown.incremental-sync",
+  "version": "1.10.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "mokidown-plugin dev",
+    "check": "tsc --noEmit",
+    "build": "mokidown-plugin build"
+  },
+  "devDependencies": {
+    "@mokidown/sdk": "https://github.com/hhyufan/create-mokidown-plugin/releases/download/v2.0.0/mokidown-sdk-2.0.0.tgz",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "mokidown-plugins",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "plugins/*"
+  ],
+  "scripts": {
+    "check": "npm run check --workspaces",
+    "build": "node scripts/build.mjs",
+    "test": "npm run check && npm run build && node --test tests/*.test.mjs plugins/novelaiv5-prompt/tests/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}

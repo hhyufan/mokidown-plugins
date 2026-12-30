@@ -1,0 +1,24 @@
+# MokiDown 官方插件目录
+
+在 MokiDown 插件设置中导入[目录地址](https://raw.githubusercontent.com/hhyufan/mokidown-plugins/main/catalog.json)，或从 [packages](./packages) 下载单个 `.mokiplugin.json` 文件并导入。启用前核对权限。
+
+| 插件 | 入口 | 使用条件 |
+| --- | --- | --- |
+| 增量同步 | [main.ts](plugins/incremental-sync/src/main.ts) | 配置[同步服务](https://github.com/hhyufan/incremental-sync)、密钥和工作区 |
+| NovelAI V5 提示词工坊 | [index.ts](plugins/novelaiv5-prompt/src/index.ts) | 打开 `.naiv5` 文件，默认分级上限为 R-15 |
+
+## 从源码运行
+
+Node.js 22.13+，npm。安装时从 [GitHub Release](https://github.com/hhyufan/create-mokidown-plugin/releases/tag/v2.0.0) 获取锁定的 SDK 和 CLI。
+
+```sh
+npm ci
+npm test
+npm run dev -w plugins/incremental-sync
+```
+
+也可以运行 `npm run dev -w plugins/novelaiv5-prompt`。将终端输出的本机地址填入 MokiDown 的插件开发设置。[开发教程与在线演示场](https://www.miaogu.xyz/docs/plugins/)
+
+## 更新目录
+
+修改插件时同步更新 manifest.json 和 package.json 中的版本号，运行 `npm test`，一起提交源码、目录和新包。旧包保留供旧目录引用。目录中的摘要按 `canonical-json-v1` 计算，`SHA256SUMS` 则针对实际下载的文件字节。
