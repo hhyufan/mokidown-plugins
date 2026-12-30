@@ -9,7 +9,7 @@
 
 ## 从源码运行
 
-Node.js 22.13+，npm。安装时从 [GitHub Release](https://github.com/hhyufan/create-mokidown-plugin/releases/tag/v2.0.0) 获取锁定的 SDK 和 CLI。
+Node.js 22.13+，npm。安装时从 [GitHub Release](https://github.com/hhyufan/create-mokidown-plugin/releases/tag/v2.2.0) 获取锁定的 SDK 和 CLI。
 
 ```sh
 npm ci
