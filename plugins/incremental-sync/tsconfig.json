@@ -5,6 +5,7 @@
     "jsx": "react-jsx",
     "jsxImportSource": "@mokidown/sdk",
     "strict": true,
+    "experimentalDecorators": true,
     "noEmit": true,
     "verbatimModuleSyntax": true,
     "types": [],

@@ -2,10 +2,12 @@ const encoder = new TextEncoder();
 // Preserve UTF-8 BOM as U+FEFF so decoding cannot change the hashed content.
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const MAX_DECODED = 32 * 1024 * 1024;
+/** 对正文的 UTF-8 字节计算摘要，用来比较本地、缓存与远端版本。 */
 export const sha256 = async (value) =>
   Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(value))))
     .map((byte) => byte.toString(16).padStart(2, '0'))
     .join('');
+/** 限制同步范围为工作区内非隐藏的 Markdown 和文本文件。 */
 export function validPath(path) {
   return (
     typeof path === 'string' &&
@@ -21,6 +23,7 @@ export function validPath(path) {
   );
 }
 
+/** 在大小上限内解压远端正文并核对字节长度和内容摘要。 */
 export async function decodeDocument(doc) {
   if (typeof doc.content !== 'string') throw new Error('Missing remote document content');
   let bytes;
@@ -58,6 +61,7 @@ export async function decodeDocument(doc) {
   return content;
 }
 
+/** 按正文大小决定是否压缩，保留原始字节长度和摘要供远端校验。 */
 async function encodeDocument(content) {
   const raw = encoder.encode(content);
   if (raw.length > MAX_DECODED) throw new Error('Document exceeds 32 MiB');
@@ -75,6 +79,7 @@ async function encodeDocument(content) {
 }
 
 export class IncrementalSync {
+  /** 建立当前工作区的同步状态与进度回调。 */
   constructor(sdk, report = () => {}, hooks = {}) {
     this.sdk = sdk;
     this.report = report;
@@ -85,15 +90,18 @@ export class IncrementalSync {
     this.activePath = null;
     this.fileErrors = new Map();
   }
+  /** 终止本实例，阻止已发出的请求继续写回。 */
   stop() {
     this.stopped = true;
   }
+  /** 在跨进程调用前后检查会话是否仍可用。 */
   async call(operation, ...args) {
     if (this.stopped) throw new Error('Plugin stopped');
     const result = await operation(...args);
     if (this.stopped) throw new Error('Plugin stopped');
     return result;
   }
+  /** 通过宿主代理发起同步请求，限流时按退避策略重试。 */
   async request(path, method = 'GET', body) {
     for (let attempt = 0; ; attempt += 1) {
       const response = await this.call(this.sdk.net.request, path, { method, body });
@@ -113,6 +121,7 @@ export class IncrementalSync {
       return response.data;
     }
   }
+  /** 恢复同步数据库并初始化当前设备的同步游标。 */
   async initialize() {
     const context = await this.call(this.sdk.context);
     if (!context.endpoint || !context.workspace)
@@ -141,9 +150,11 @@ export class IncrementalSync {
       await this.save();
     }
   }
+  /** 把待提交操作和本地文件索引写入插件存储。 */
   save() {
     return this.call(this.sdk.storage.set, this.storageKey, this.state);
   }
+  /** 冲突操作完成后清除过期状态并记录处理结果。 */
   finalizeResolution(fileId, path) {
     for (const [id, record] of Object.entries(this.state.files))
       if (id !== fileId && record.path === path) record.detached = true;
@@ -157,6 +168,7 @@ export class IncrementalSync {
     };
     this.fileErrors.delete(path);
   }
+  /** 按顺序重试待提交的修改并记录远端确认的版本。 */
   async replayPending() {
     if (this.cancelled) return;
     const pending = this.state.pending;
@@ -217,6 +229,7 @@ export class IncrementalSync {
       this.report({ phase: '文件状态已更新', path: pending.path, state: this.state });
     }
   }
+  /** 根据本地文件与基准版本生成可重放的待同步操作。 */
   async enqueue(fileId, path, rev, disk, resolution = false, restoredFrom) {
     const body =
       disk.content === null
@@ -243,6 +256,7 @@ export class IncrementalSync {
     await this.save();
     await this.replayPending();
   }
+  /** 检查磁盘变更后应用远端版本，避免静默覆盖本地修改。 */
   async applyRemote(doc, { force = false } = {}) {
     const record = this.state.files[doc.fileId];
     if (doc.deleted && !record) return;
@@ -277,6 +291,7 @@ export class IncrementalSync {
     delete this.state.conflicts[doc.fileId];
     await this.save();
   }
+  /** 沿当前游标拉取并处理后续远端变更。 */
   async pull() {
     let more = true;
     while (more) {
@@ -336,6 +351,7 @@ export class IncrementalSync {
       more = Boolean(page.hasMore);
     }
   }
+  /** 递归扫描符合路径规则的工作区文件并汇总元信息。 */
   async scan(path = '', files = new Map(), depth = 0) {
     if (depth > 32 || files.size > 10000) throw new Error('目录过深或文件超过 10000 个');
     const entries = await this.call(this.sdk.workspace.list, path);
@@ -355,10 +371,12 @@ export class IncrementalSync {
     }
     return files;
   }
+  /** 请求当前同步周期让出执行权，供冲突操作使用。 */
   cancelCycle() {
     this.cancelled = true;
   }
 
+  /** 串行执行拉取、扫描与提交，避免多个周期并发写入。 */
   async cycle() {
     if (this.stopped) return;
     // A manual click while a cycle is running must not be dropped; queue it.
@@ -419,6 +437,7 @@ export class IncrementalSync {
       }
     }
   }
+  /** 检查版本和校验值后按用户选择提交冲突解决结果。 */
   async resolve(fileId, choice, options = {}) {
     if (this.running) throw new Error('请等待当前同步结束');
     const conflict = this.state?.conflicts[fileId];

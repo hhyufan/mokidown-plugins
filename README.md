@@ -5,11 +5,16 @@
 | 插件 | 入口 | 使用条件 |
 | --- | --- | --- |
 | 增量同步 | [main.ts](plugins/incremental-sync/src/main.ts) | 配置[同步服务](https://github.com/hhyufan/incremental-sync)、密钥和工作区 |
-| NovelAI V5 提示词工坊 | [index.ts](plugins/novelaiv5-prompt/src/index.ts) | 打开 `.naiv5` 文件，默认分级上限为 R-15 |
+| NovelAI V5 提示词工坊 | [index.js](plugins/novelaiv5-prompt/src/index.js) | 打开 `.naiv5` 文件，默认分级上限为 R-15 |
 
 ## 从源码运行
 
-Node.js 22.13+，npm。安装时从 [GitHub Release](https://github.com/hhyufan/create-mokidown-plugin/releases/tag/v2.2.0) 获取锁定的 SDK 和 CLI。
+Node.js 22.13+，npm。安装时从 [GitHub Release](https://github.com/hhyufan/create-mokidown-plugin/releases/tag/v2.5.0) 获取锁定的 SDK 和 CLI。增量同步使用 TypeScript 和 SDK 装饰器进行依赖注入。NovelAI V5 使用 JavaScript、JSX 与 SDK 组合函数，默认关闭 DI。
+
+| 示例 | 创建参数 | 代码路径 |
+| --- | --- | --- |
+| 增量同步 | `-l ts --di` | [控制器](plugins/incremental-sync/src/controllers) → [同步服务](plugins/incremental-sync/src/services) → [引擎](plugins/incremental-sync/src/domain) |
+| NovelAI V5 | `-l js --no-di` | [展示策略](plugins/novelaiv5-prompt/src/services/presentation.js) → [视图注册](plugins/novelaiv5-prompt/src/features/preview.jsx) → [JSX 组件](plugins/novelaiv5-prompt/src/views/PromptView.jsx) |
 
 ```sh
 npm ci

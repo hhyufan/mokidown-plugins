@@ -1,19 +1,13 @@
-import { plugin, on, type FeatureSetup } from '@mokidown/sdk';
-import { sync } from './session.mjs';
-import { commands } from './commands.js';
+import { Module, nestPlugin } from '@mokidown/sdk';
+import { SyncService } from './services/sync.service.js';
+import { SyncController } from './controllers/sync.controller.js';
+import { VersionController } from './controllers/version.controller.js';
+import { PollingController } from './controllers/polling.controller.js';
 
-const start: FeatureSetup = async ({ get, onDispose, signal }) => {
-  const { engine, publish } = get(sync);
-  const timer = setInterval(() => void engine.cycle(), 20_000);
-  onDispose(() => clearInterval(timer));
-  await engine.cycle();
-  if (!signal.aborted) await publish();
-};
+@Module({
+  providers: [SyncService],
+  controllers: [SyncController, VersionController, PollingController],
+})
+class SyncModule {}
 
-export default plugin(
-  sync,
-  commands,
-  on('documentsChanged', ({ get }) => get(sync).schedule()),
-  on('didSave', ({ get }) => get(sync).engine.cycle()),
-  start,
-);
+export default nestPlugin(SyncModule);

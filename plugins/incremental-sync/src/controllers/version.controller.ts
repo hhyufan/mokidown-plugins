@@ -1,6 +1,14 @@
-import { command, on, type VersionItem, type PluginDocument } from '@mokidown/sdk';
-import { decodeDocument, sha256 } from './engine.mjs';
-import { sync } from './session.mjs';
+import {
+  Command,
+  Controller,
+  Inject,
+  On,
+  type PluginEvents,
+  type VersionItem,
+  type PluginDocument,
+} from '@mokidown/sdk';
+import { decodeDocument, sha256 } from '../domain/engine.mjs';
+import { SyncService } from '../services/sync.service.js';
 
 interface Snapshot {
   rev: number;
@@ -21,11 +29,22 @@ interface Resolution {
   draftContent?: string;
 }
 
-export const commands = [
-  command('sync.now', '立即同步', ({ get }) => get(sync).engine.cycle()),
-  on('versionRefresh', ({ get }) => get(sync).refreshVersions()),
-  on('versionSelected', async ({ api: sdk, get }, payload) => {
-    const { versionTarget, historyKey } = get(sync);
+@Controller()
+export class VersionController {
+  /** 使用同步控制器已经启动的会话访问当前云端版本。 */
+  constructor(@Inject(SyncService) private readonly sync: SyncService) {}
+
+  /** 按用户要求立即使版本列表缓存失效。 */
+  @On('versionRefresh')
+  refresh() {
+    this.sync.session.refreshVersions();
+  }
+
+  /** 校验所选历史版本后显示差异，异步返回时跳过已切换的文件。 */
+  @On('versionSelected')
+  async select(payload: PluginEvents['versionSelected']) {
+    const sdk = this.sync.api;
+    const { versionTarget, historyKey } = this.sync.session;
     if (!versionTarget || payload.rev === null || !Number.isSafeInteger(payload.rev)) return;
     if (payload.id !== `${versionTarget.fileId}:${payload.rev}`) return;
     const target = { ...versionTarget };
@@ -49,7 +68,7 @@ export const commands = [
         throw new Error('云端历史版本读取失败，请重试或升级服务端');
       content = cached.content;
     }
-    if (sdk.signal.aborted || get(sync).versionTarget?.fileId !== target.fileId) return;
+    if (sdk.signal.aborted || this.sync.session.versionTarget?.fileId !== target.fileId) return;
     const comparison = {
       path: target.path,
       content,
@@ -60,12 +79,17 @@ export const commands = [
       timestamp: payload.timestamp ?? undefined,
     };
     await sdk.editor.showDiff(comparison);
-  }),
-  command<{ path?: string }>('sync.remote', '查看当前文件云端版本', async ({ api: sdk, get }, args) => {
-    const { engine } = get(sync);
+  }
+
+  /** 按当前文档或指定路径加载云端历史版本。 */
+  @Command('sync.remote', '查看当前文件云端版本')
+  async remote(args: { path?: string }) {
+    const sdk = this.sync.api;
+    const { engine } = this.sync.session;
     const active = args?.path ? null : await sdk.editor.getActiveDocument().catch(() => null);
     const targetPath = args?.path || active?.path;
     if (!targetPath) return;
+    /** 统一文件路径的分隔符以匹配工作区路径。 */
     const normalize = (value: string) => String(value || '').replace(/\\/g, '/');
     const record = Object.entries<{ path: string }>(engine.state?.files || {}).find(
       ([, file]) =>
@@ -113,9 +137,13 @@ export const commands = [
         items,
       })
       .catch(() => {});
-  }),
-  command<{ documentId?: string }>('sync.handle', '处理当前文件差异', async ({ api: sdk, get }, args) => {
-    const { engine } = get(sync);
+  }
+
+  /** 打开本地与远端的冲突对比，并提供保留或合并操作。 */
+  @Command('sync.handle', '处理当前文件差异')
+  async handle(args: { documentId?: string }) {
+    const sdk = this.sync.api;
+    const { engine } = this.sync.session;
     if (!engine.state) return;
     const documents = await sdk.editor.listDocuments();
     const document = args?.documentId
@@ -157,9 +185,13 @@ export const commands = [
         },
       ],
     });
-  }),
-  command<Resolution>('sync.resolve', '解决当前文件冲突', async ({ api: sdk, get }, args) => {
-    const { engine, publish } = get(sync);
+  }
+
+  /** 等待在途同步结束后按指定基准版本应用冲突解决结果。 */
+  @Command('sync.resolve', '解决当前文件冲突')
+  async resolve(args: Resolution) {
+    const sdk = this.sync.api;
+    const { engine, publish } = this.sync.session;
     if (!args?.document || !['local', 'remote', 'merged'].includes(args.choice))
       throw new Error('无效的冲突操作');
     // A cycle can be busy with a large pull; wait briefly, then preempt it.
@@ -183,5 +215,5 @@ export const commands = [
     await sdk.editor.reloadDocument(args.document.id);
     await publish();
     return { resolved: true };
-  }),
-];
+  }
+}
