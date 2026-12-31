@@ -7,8 +7,9 @@ import {
   type VersionItem,
   type PluginDocument,
 } from '@mokidown/sdk';
-import { decodeDocument, sha256 } from '../domain/engine.js';
+import { decodeDocument } from '../domain/engine.js';
 import type { Snapshot } from '../domain/protocol.js';
+import { HistoryService } from '../services/history.service.js';
 import { SyncService } from '../services/sync.service.js';
 
 interface Resolution {
@@ -22,7 +23,10 @@ interface Resolution {
 @Controller()
 export class VersionController {
   /** 使用同步控制器已经启动的会话访问当前云端版本。 */
-  constructor(@Inject(SyncService) private readonly sync: SyncService) {}
+  constructor(
+    @Inject(SyncService) private readonly sync: SyncService,
+    @Inject(HistoryService) private readonly history: HistoryService,
+  ) {}
 
   /** 按用户要求立即使版本列表缓存失效。 */
   @On('versionRefresh')
@@ -34,30 +38,12 @@ export class VersionController {
   @On('versionSelected')
   async select(payload: PluginEvents['versionSelected']) {
     const sdk = this.sync.api;
-    const { versionTarget, historyKey } = this.sync.session;
+    const { versionTarget } = this.sync.session;
     if (!versionTarget || payload.rev === null || !Number.isSafeInteger(payload.rev)) return;
     if (payload.id !== `${versionTarget.fileId}:${payload.rev}`) return;
     const target = { ...versionTarget };
-    const detail = await sdk.net
-      .request<Snapshot>(`/sync/file/${encodeURIComponent(target.fileId)}/versions/${payload.rev}`)
-      .catch(() => null);
-    let content;
-    if (
-      detail?.status === 200 &&
-      detail.data?.rev === payload.rev &&
-      typeof detail.data.content === 'string'
-    )
-      content = await decodeDocument(detail.data);
-    else {
-      // Compatibility fallback contains the requested snapshot, never the head.
-      const stored = await sdk.storage.get<Snapshot[]>(historyKey(target.fileId)).catch(() => null);
-      const cached = Array.isArray(stored)
-        ? stored.find((entry) => entry.rev === payload.rev)
-        : null;
-      if (typeof cached?.content !== 'string' || (await sha256(cached.content)) !== cached.checksum)
-        throw new Error('云端历史版本读取失败，请重试或升级服务端');
-      content = cached.content;
-    }
+    const content = await this.history.read(target.fileId, payload.rev);
+    if (content === null) throw new Error('云端历史版本读取失败，请重试或升级服务端');
     if (sdk.signal.aborted || this.sync.session.versionTarget?.fileId !== target.fileId) return;
     const comparison = {
       path: target.path,
@@ -100,22 +86,18 @@ export class VersionController {
       return;
     }
     const [fileId] = record;
-    const list = await sdk.net
-      .request<{ versions: Snapshot[] }>(`/sync/file/${encodeURIComponent(fileId)}/versions`)
-      .catch(() => null);
-    const versions = Array.isArray(list?.data?.versions) ? list.data.versions : [];
+    const { versions } = await this.history.list(fileId);
     const items: VersionItem[] = [];
     for (const version of versions.slice(0, 20)) {
-      const detail = await sdk.net
-        .request<Snapshot>(`/sync/file/${encodeURIComponent(fileId)}/versions/${version.rev}`)
-        .catch(() => null);
-      if (detail?.status !== 200 || typeof detail.data?.content !== 'string') continue;
+      if (sdk.signal.aborted) return;
+      const content = await this.history.read(fileId, version.rev);
+      if (content === null) continue;
       items.push({
         id: `${fileId}:${version.rev}`,
         rev: version.rev,
         label: `云端历史 rev ${version.rev}`,
         meta: new Date(version.updatedAt || Date.now()).toLocaleString(),
-        content: await decodeDocument(detail.data),
+        content,
         actionLabel: '使用此版本',
         applyIcon: 'cloud-download',
       });

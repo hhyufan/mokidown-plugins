@@ -1,11 +1,11 @@
 import type { PluginApi, StatusItem, VersionItem } from '@mokidown/sdk';
-import type { Snapshot, SyncedFile } from '../domain/protocol.js';
+import type { HistoryService } from './history.service.js';
 import { IncrementalSync, sha256 } from '../domain/engine.js';
 import { ICONS, BADGES } from '../views/icons.js';
 import { formatPluginTime, formatPluginBytes, toTimestamp } from '../views/format.js';
 
 /** 为单个工作区创建引擎、版本缓存与合并刷新的界面状态。 */
-export function createSession(sdk: PluginApi) {
+export function createSession(sdk: PluginApi, history: HistoryService) {
   let scheduled: ReturnType<typeof setTimeout> | undefined,
     disposed = false,
     publishing = false,
@@ -16,23 +16,6 @@ export function createSession(sdk: PluginApi) {
       rev: number;
       fetchedAt: number;
     } | null = null;
-  // Storage keys only allow [a-zA-Z0-9_.-], so normalise the file id.
-  /** 生成符合插件存储键规则的快照索引。 */
-  const historyKey = (fileId: string) =>
-    'history.' + String(fileId).replace(/[^a-zA-Z0-9_-]/g, '_');
-  // Keep a local snapshot history so cloud history works even with servers
-  // that do not store revisions (and gives us the content for diffs).
-  /** 只缓存最近十次小型快照，供没有历史正文的旧服务端回退。 */
-  const recordSnapshot = async ({ fileId, rev, checksum, size, content }: SyncedFile) => {
-    if (!fileId || !Number.isSafeInteger(rev) || typeof content !== 'string') return;
-    if (content.length > 512 * 1024) return;
-    const key = historyKey(fileId);
-    const stored = await sdk.storage.get<Snapshot[]>(key).catch(() => null);
-    const list = Array.isArray(stored) ? stored : [];
-    if (list.some((entry) => entry.rev === rev)) return;
-    list.push({ rev, checksum, size, content, updatedAt: Date.now() });
-    await sdk.storage.set(key, list.slice(-10)).catch(() => {});
-  };
   const statusIds = new Set<string>(),
     presentations = new Map<string, string>();
   /** 根据同步、冲突与错误状态更新已打开文档和文件列表。 */
@@ -123,30 +106,8 @@ export function createSession(sdk: PluginApi) {
             fetchedAt: stamp,
           };
           const fileId = activeRecord[0];
-          const prefix = `/sync/file/${encodeURIComponent(fileId)}`;
-          const list = await sdk.net
-            .request<{ versions: Snapshot[] }>(`${prefix}/versions`)
-            .catch(() => null);
-          let versions: Snapshot[] = [];
-          let emptyText = '暂无历史';
-          if (list?.status === 200 && Array.isArray(list.data?.versions)) {
-            versions = list.data.versions.filter((entry) => !entry.deleted);
-          } else {
-            // 旧服务没有历史接口，优先使用本地快照，最后尝试当前版本。
-            const stored = await sdk.storage.get<Snapshot[]>(historyKey(fileId)).catch(() => null);
-            if (Array.isArray(stored) && stored.length) {
-              versions = stored.slice().reverse();
-            } else {
-              emptyText = !list ? '无法连接同步服务' : `云端历史不可用（HTTP ${list.status}）`;
-              if (list?.status === 404) {
-                const current = await sdk.net.request<Snapshot>(prefix).catch(() => null);
-                if (current?.status === 200 && Number.isSafeInteger(current.data?.rev)) {
-                  versions = [current.data];
-                  emptyText = '暂无历史';
-                }
-              }
-            }
-          }
+          const {versions, emptyText} = await history.list(fileId);
+          if (disposed || sdk.signal.aborted) return;
           const items: VersionItem[] = versions.map((entry) => ({
             id: `${fileId}:${entry.rev}`,
             rev: entry.rev,
@@ -225,7 +186,7 @@ export function createSession(sdk: PluginApi) {
     }, 32);
   };
   const engine = new IncrementalSync(sdk, schedule, {
-    onSynced: recordSnapshot,
+    onSynced: (file) => history.record(file),
   });
   return {
     /** 停止旧引擎，取消尚未发送的状态更新。 */
@@ -237,7 +198,6 @@ export function createSession(sdk: PluginApi) {
     engine,
     publish,
     schedule,
-    historyKey,
     /** 读取当前历史列表所属文件，供异步命令校验。 */
     get versionTarget() {
       return versionTarget;

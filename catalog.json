@@ -2,9 +2,9 @@
   {
     "id": "mokidown.incremental-sync",
     "name": "MokiDown 增量同步服务",
-    "version": "1.12.0",
-    "url": "https://raw.githubusercontent.com/hhyufan/mokidown-plugins/main/packages/mokidown.incremental-sync-1.12.0-601f9eca4ffdb753.mokiplugin.json",
-    "sha256": "601f9eca4ffdb753016d5e09463822144cbd31164e508c594c6a834846efe4cd",
+    "version": "1.12.1",
+    "url": "https://raw.githubusercontent.com/hhyufan/mokidown-plugins/main/packages/mokidown.incremental-sync-1.12.1-84a020e5f3552a9c.mokiplugin.json",
+    "sha256": "84a020e5f3552a9cbcf2ebd900a3b688a19df9747ad3eec4e1f7bedd730a8aa2",
     "checksumMode": "canonical-json-v1",
     "permissions": [
       "workspace.read",
@@ -28,9 +28,9 @@
   {
     "id": "community.novelaiv5.prompt",
     "name": "NovelAI V5 提示词工坊",
-    "version": "1.5.0",
-    "url": "https://raw.githubusercontent.com/hhyufan/mokidown-plugins/main/packages/community.novelaiv5.prompt-1.5.0-878ab8ec6cebd3ed.mokiplugin.json",
-    "sha256": "878ab8ec6cebd3ed2be19f18f6e9c79d8ed7d3d6d414d7cc391b90ccc481f9a4",
+    "version": "1.5.1",
+    "url": "https://raw.githubusercontent.com/hhyufan/mokidown-plugins/main/packages/community.novelaiv5.prompt-1.5.1-f5e94d93f66ed7ce.mokiplugin.json",
+    "sha256": "f5e94d93f66ed7cedf6fc225b5306b360ea8a73fb4af0094881c778ee15cf0e7",
     "checksumMode": "canonical-json-v1",
     "permissions": [
       "editor.read",

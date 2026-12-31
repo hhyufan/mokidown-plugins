@@ -4,7 +4,7 @@
   "strictSdkUI": true,
   "id": "mokidown.incremental-sync",
   "name": "MokiDown 增量同步服务",
-  "version": "1.12.0",
+  "version": "1.12.1",
   "permissions": [
     "workspace.read",
     "workspace.write",
@@ -21,7 +21,7 @@
     "markdown",
     "txt"
   ],
-  "entry": "src/main.ts",
+  "entry": "src/index.ts",
   "configuration": {
     "localAccess": "auto",
     "help": "本机输入端口（如 4320）或回环地址，启用插件并选择授权目录即可同步。局域网和远程服务需填写完整地址与访问密钥。",
