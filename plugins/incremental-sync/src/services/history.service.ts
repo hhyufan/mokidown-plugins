@@ -19,7 +19,7 @@ export class HistoryService {
   }
 
   /** 仅保留最近十份小文件快照，对重复的同步结果只写入一次。 */
-  async record({ fileId, rev, checksum, size, content }: SyncedFile) {
+  async record({ fileId, rev, checksum, size, content, path }: SyncedFile) {
     if (
       !fileId ||
       !Number.isSafeInteger(rev) ||
@@ -29,7 +29,7 @@ export class HistoryService {
       return;
     const list = await this.cached(fileId);
     if (list.some((entry) => entry.rev === rev)) return;
-    const snapshot = { rev, checksum, size, content, updatedAt: Date.now() };
+    const snapshot = { rev, checksum, size, content, fileName: path, updatedAt: Date.now() };
     await this.api.storage.set(this.key(fileId), [...list.slice(-9), snapshot]).catch(() => {});
   }
 
@@ -67,10 +67,10 @@ export class HistoryService {
       detail.data?.rev === rev &&
       typeof detail.data.content === 'string'
     )
-      return decodeDocument(detail.data);
+      return { content: await decodeDocument(detail.data), originalName: detail.data.fileName?.split('/').pop() };
     const cached = (await this.cached(fileId)).find((entry) => entry.rev === rev);
     if (typeof cached?.content === 'string' && (await sha256(cached.content)) === cached.checksum)
-      return cached.content;
+      return { content: cached.content, originalName: cached.fileName?.split('/').pop() };
     return null;
   }
 }

@@ -42,12 +42,13 @@ export class VersionController {
     if (!versionTarget || payload.rev === null || !Number.isSafeInteger(payload.rev)) return;
     if (payload.id !== `${versionTarget.fileId}:${payload.rev}`) return;
     const target = { ...versionTarget };
-    const content = await this.history.read(target.fileId, payload.rev);
-    if (content === null) throw new Error('云端历史版本读取失败，请重试或升级服务端');
-    if (sdk.signal.aborted || this.sync.session.versionTarget?.fileId !== target.fileId) return;
+    const version = await this.history.read(target.fileId, payload.rev);
+    if (version === null) throw new Error('云端历史版本读取失败，请重试或升级服务端');
+    if (sdk.signal.aborted || this.sync.session.versionTarget?.fileId !== target.fileId ||
+        this.sync.session.versionTarget.path !== target.path) return;
     const comparison = {
       path: target.path,
-      content,
+      ...version,
       label: `云端历史 rev ${payload.rev}`,
       actionLabel: '使用此版本',
       applyIcon: 'cloud-download',
@@ -62,19 +63,16 @@ export class VersionController {
   async remote(args: { path?: string }) {
     const sdk = this.sync.api;
     const { engine } = this.sync.session;
-    const active = args?.path ? null : await sdk.editor.getActiveDocument().catch(() => null);
-    const targetPath = args?.path || active?.path;
-    if (!targetPath) return;
-    /** 统一文件路径的分隔符以匹配工作区路径。 */
-    const normalize = (value: string) => String(value || '').replace(/\\/g, '/');
+    const documents = await sdk.editor.listDocuments();
+    const requested = args?.path?.replaceAll('\\', '/');
+    const active = documents.find((doc) => requested
+      ? doc.path?.replaceAll('\\', '/') === requested || doc.relativePath === requested
+      : doc.active);
+    const targetPath = active?.relativePath;
     const record = Object.entries(engine.state?.files || {}).find(
-      ([, file]) =>
-        file.path &&
-        (normalize(file.path) === normalize(targetPath) ||
-          normalize(targetPath).endsWith('/' + normalize(file.path)) ||
-          normalize(file.path).endsWith('/' + normalize(targetPath))),
+      ([, file]) => !file.deleted && !file.detached && file.path === targetPath,
     );
-    if (!record) {
+    if (!record || !active || !targetPath) {
       await sdk.tasks
         .set('sync-remote', {
           title: '云端历史',
@@ -90,21 +88,21 @@ export class VersionController {
     const items: VersionItem[] = [];
     for (const version of versions.slice(0, 20)) {
       if (sdk.signal.aborted) return;
-      const content = await this.history.read(fileId, version.rev);
-      if (content === null) continue;
+      const snapshot = await this.history.read(fileId, version.rev);
+      if (snapshot === null) continue;
       items.push({
         id: `${fileId}:${version.rev}`,
         rev: version.rev,
         label: `云端历史 rev ${version.rev}`,
         meta: new Date(version.updatedAt || Date.now()).toLocaleString(),
-        content,
+        ...snapshot,
         actionLabel: '使用此版本',
         applyIcon: 'cloud-download',
       });
     }
     await sdk.editor
       .showVersions({
-        path: targetPath,
+        path: active.path || targetPath,
         title: `云端历史 · ${String(targetPath).split(/[\\/]/).pop()}`,
         items,
       })
@@ -131,8 +129,9 @@ export class VersionController {
       throw new Error(response.data.message || `HTTP ${response.status}`);
     const remote = response.data;
     const content = remote.deleted ? '' : await decodeDocument(remote);
-    await sdk.editor.showDiff({
+    const comparison = {
       path: document.path,
+      originalName: remote.fileName?.split('/').pop(),
       content,
       label: `同步差异：${document.name}`,
       rev: remote.rev,
@@ -156,7 +155,8 @@ export class VersionController {
           args: { fileId: entry[0], choice: 'merged', remoteRev: remote.rev },
         },
       ],
-    });
+    };
+    await sdk.editor.showDiff(comparison);
   }
 
   /** 等待在途同步结束后按指定基准版本应用冲突解决结果。 */

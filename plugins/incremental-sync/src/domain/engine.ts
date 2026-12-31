@@ -128,6 +128,7 @@ export class IncrementalSync {
   private readonly report: (update: Progress) => void;
   private readonly hooks: { onSynced?: (file: SyncedFile) => Promise<void> };
   private storageKey = '';
+  private supportsMoves = false;
   private stopped = false;
   private cancelled = false;
   private queued = false;
@@ -194,6 +195,7 @@ export class IncrementalSync {
     const context = await this.call(this.sdk.context);
     if (!context.endpoint) throw new Error('请先填写本机端口或服务地址。');
     if (!context.workspace) throw new Error('请选择允许同步的目录。');
+    this.supportsMoves = Boolean(context.capabilities?.includes('workspace.moves'));
     const capability = await this.request<Capabilities>('/capabilities');
     if (
       capability.service !== 'mokidown-plugin-server' ||
@@ -291,7 +293,7 @@ export class IncrementalSync {
       }
       const disk = await this.call(this.sdk.workspace.read, pending.path);
       const conflictId =
-        error.data.code === 'PATH_CONFLICT'
+        error.data.code === 'PATH_CONFLICT' && !this.current.files[pending.fileId]
           ? (error.data.current?.fileId ?? pending.fileId)
           : pending.fileId;
       this.current.conflicts[conflictId] = {
@@ -351,10 +353,121 @@ export class IncrementalSync {
     await this.save();
     await this.replayPending();
   }
+  /** 把索引、冲突状态和路径相关的提示一起迁往新路径，保留版本基线和稳定的文件 ID。 */
+  private relink(id: string, to: string) {
+    const record = this.current.files[id];
+    const from = record.path;
+    record.previousPath ??= from;
+    record.path = to;
+    if (record.previousPath === to) delete record.previousPath;
+    const conflict = this.current.conflicts[id];
+    if (conflict) conflict.path = to;
+    const resolution = this.current.resolutions?.[from];
+    if (resolution && this.current.resolutions) {
+      this.current.resolutions[to] = resolution;
+      delete this.current.resolutions[from];
+    }
+    this.fileErrors.delete(from);
+  }
+
+  /** 读取宿主确认的移动并串联连续改名。只在旧路径消失且目标未被另一份记录占用时接续。 */
+  private async followMoves() {
+    if (!this.supportsMoves) return;
+    type Move = { id: string; from: string; to: string };
+    const receipts = await this.call(() => this.sdk.rpc<Move[]>('fs.moves'));
+    const cursor = receipts.at(-1)?.id;
+    if (!cursor || cursor === this.current.moveCursor) return;
+    const start = receipts.findIndex((item) => item.id === this.current.moveCursor) + 1;
+    const files = Object.entries(this.current.files).filter(([, item]) => !item.deleted && !item.detached);
+    const paths = new Map(files.map(([, item]) => [item.path, item.path]));
+    for (const move of receipts.slice(start)) {
+      if (!validPath(move.from) || !validPath(move.to)) continue;
+      const original = paths.get(move.from);
+      if (!original || paths.has(move.to)) continue;
+      paths.delete(move.from);
+      paths.set(move.to, original);
+    }
+    const owners = new Map(files.map(([id, item]) => [item.path, id]));
+    for (const [to, from] of paths) {
+      const id = owners.get(from);
+      if (!id || to === from || owners.has(to)) continue;
+      const before = await this.call(this.sdk.workspace.read, from);
+      const after = await this.call(this.sdk.workspace.read, to);
+      if (before.content === null && after.content !== null) this.relink(id, to);
+    }
+    this.current.moveCursor = cursor;
+    await this.save();
+  }
+
+  /** 外部改名缺少操作记录。仅匹配唯一且非空、正文逐字相同的一对消失和新增文件。 */
+  private async matchUnchangedMoves(files: Map<string, DiskFile>) {
+    const existing = Object.entries(this.current.files).filter(([, item]) => !item.deleted && !item.detached);
+    const known = new Set(existing.map(([, item]) => item.path));
+    const unique = new Map<string, string | null>();
+    for (const [path, file] of files) {
+      if (file.content && file.checksum) unique.set(file.checksum, unique.has(file.checksum) ? null : path);
+    }
+    const seen = new Set<string>();
+    for (const [, record] of existing) {
+      if (seen.has(record.checksum)) unique.delete(record.checksum);
+      seen.add(record.checksum);
+    }
+    let changed = false;
+    for (const [id, record] of existing) {
+      const target = unique.get(record.checksum);
+      if (!target || known.has(target) || files.has(record.path) || this.current.conflicts[id] ||
+          Object.values(this.current.conflicts).some((item) => item.path === target || item.targetPath === target)) continue;
+      if ((await this.call(this.sdk.workspace.read, record.path)).content !== null) continue;
+      this.relink(id, target);
+      changed = true;
+    }
+    if (changed) await this.save();
+  }
+
+  /** 旧路径只在本机没有修改时自动移动。先记录意图，断电重试时不覆盖已存在的另一份文件。 */
+  private async receiveMove(doc: RemoteFile, target: string, force: boolean) {
+    const record = this.current.files[doc.fileId];
+    const from = record.path;
+    const disk = await this.call(this.sdk.workspace.read, from);
+    const next = await this.call(this.sdk.workspace.read, target);
+    const occupied = Object.entries(this.current.files).some(([id, file]) =>
+      id !== doc.fileId && !file.deleted && !file.detached && file.path === target);
+    const resumed = record.movingTo === target && disk.content === null && next.checksum === record.checksum;
+    if (occupied || (!resumed && (next.content !== null || !disk.checksum ||
+        (!force && (disk.checksum !== record.checksum || record.previousPath))))) {
+      if (force) throw new Error('目标已存在或源文件已移动，请先核对两份文件');
+      this.current.conflicts[doc.fileId] = {
+        path: from, targetPath: target, localHash: disk.checksum, remoteRev: doc.rev,
+      };
+      await this.save();
+      return false;
+    }
+    if (!resumed) {
+      if (!this.supportsMoves) throw new Error('当前编辑器无法安全移动文件，请升级 MokiDown 后重试');
+      record.movingTo = target;
+      await this.save();
+      const moved = await this.call(() => this.sdk.rpc<boolean>('fs.move', {
+        path: from, destination: target, expectedHash: disk.checksum,
+      }));
+      if (!moved) throw new Error('未能移动工作区文件');
+    }
+    this.relink(doc.fileId, target);
+    delete record.movingTo;
+    delete record.previousPath;
+    await this.save();
+    return true;
+  }
+
   /** 检查磁盘变更后应用远端版本，避免静默覆盖本地修改。 */
   async applyRemote(doc: RemoteFile, { force = false } = {}) {
     const record = this.current.files[doc.fileId];
     if (doc.deleted && !record) return;
+    let movedContent: string | undefined;
+    if (record && !record.deleted && !doc.deleted && doc.fileName && doc.fileName !== record.path) {
+      if (!validPath(doc.fileName)) throw new Error('远端移动目标不在同步范围内');
+      movedContent = await decodeDocument(doc);
+      if (!await this.receiveMove(doc, doc.fileName, force)) return;
+    }
     const path = record?.path || doc.fileName;
     if (!validPath(path)) throw new Error(`远端文档路径无效: ${path}`);
     const collision = Object.entries(this.current.files).some(
@@ -365,7 +478,7 @@ export class IncrementalSync {
     const localChanged = record
       ? disk.checksum !== (record.deleted ? null : record.checksum)
       : disk.content !== null;
-    if (!force && (collision || (localChanged && disk.checksum !== remoteHash))) {
+    if (!force && (collision || (doc.deleted && record?.previousPath) || (localChanged && disk.checksum !== remoteHash))) {
       this.current.conflicts[doc.fileId] = {
         path,
         localHash: disk.checksum,
@@ -380,7 +493,7 @@ export class IncrementalSync {
         await this.call(this.sdk.workspace.delete, path, disk.checksum);
       }
     } else {
-      const content = await decodeDocument(doc);
+      const content = movedContent ?? await decodeDocument(doc);
       if (disk.checksum !== remoteHash)
         await this.call(this.sdk.workspace.write, path, content, disk.checksum);
     }
@@ -498,23 +611,32 @@ export class IncrementalSync {
       this.report({ phase: '同步中…', state: this.state });
       await this.replayPending();
       if (this.cancelled) return;
+      await this.followMoves();
       await this.pull();
       if (this.cancelled) return;
       const files = await this.scan();
       if (this.cancelled) return;
+      const cursor = this.current.moveCursor;
+      await this.followMoves();
+      if (cursor !== this.current.moveCursor) {
+        // 扫描期间发生移动，丢弃这份跨时刻的列表，避免旧路径被再次上传或删除。
+        this.queued = true;
+        return;
+      }
+      await this.matchUnchangedMoves(files);
       const byPath = new Map(
         Object.entries(this.current.files)
           .filter(([, record]) => !record.deleted && !record.detached)
           .map(([id, record]) => [record.path, { id, ...record }]),
       );
       const conflictPaths = new Set(
-        Object.values(this.current.conflicts).map((conflict) => conflict.path),
+        Object.values(this.current.conflicts).flatMap((conflict) => [conflict.path, conflict.targetPath]),
       );
       for (const [path, disk] of files) {
         if (this.cancelled) return;
         if (conflictPaths.has(path)) continue;
         const record = byPath.get(path);
-        if (disk.content !== null && disk.checksum !== record?.checksum)
+        if (disk.content !== null && (disk.checksum !== record?.checksum || record?.previousPath))
           await this.enqueue(record?.id || crypto.randomUUID(), path, record?.rev || 0, disk);
       }
       // Deletions are propagated only after a complete successful directory scan.
@@ -590,7 +712,8 @@ export class IncrementalSync {
       } else await this.applyRemote(remote, { force: true });
       // A legacy service could create several IDs for one path. Selecting a
       // version chooses its identity; the other remote records remain intact.
-      this.finalizeResolution(fileId, conflict.path);
+      const finalPath = this.current.files[fileId].path;
+      this.finalizeResolution(fileId, finalPath);
       await this.save();
       this.report({
         phase: '冲突解决完成',
@@ -598,7 +721,7 @@ export class IncrementalSync {
         resolved: true,
         state: this.state,
       });
-      return { path: conflict.path, rev: this.current.files[fileId].rev };
+      return { path: finalPath, rev: this.current.files[fileId].rev };
     } catch (error) {
       this.fileErrors.set(conflict.path, messageOf(error));
       throw error;
