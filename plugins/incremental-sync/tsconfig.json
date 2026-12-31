@@ -8,8 +8,7 @@
     "experimentalDecorators": true,
     "noEmit": true,
     "verbatimModuleSyntax": true,
-    "types": [],
-    "allowJs": true
+    "types": []
   },
   "include": [
     "src"

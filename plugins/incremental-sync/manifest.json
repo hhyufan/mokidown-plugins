@@ -4,7 +4,7 @@
   "strictSdkUI": true,
   "id": "mokidown.incremental-sync",
   "name": "MokiDown 增量同步服务",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "permissions": [
     "workspace.read",
     "workspace.write",
@@ -23,13 +23,14 @@
   ],
   "entry": "src/main.ts",
   "configuration": {
-    "help": "本机填写 http://127.0.0.1:端口；局域网填写服务器内网 IP；远程填写代理或自建反代的 HTTPS 地址。三种方式使用相同访问密钥。",
+    "localAccess": "auto",
+    "help": "本机输入端口（如 4320）或回环地址，启用插件并选择授权目录即可同步。局域网和远程服务需填写完整地址与访问密钥。",
     "fields": [
       {
         "key": "endpoint",
         "type": "url",
-        "label": "服务地址",
-        "placeholder": "http://127.0.0.1:8787"
+        "label": "服务地址或本机端口",
+        "placeholder": "4320 或 http://127.0.0.1:4320"
       },
       {
         "key": "credential",

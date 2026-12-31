@@ -7,19 +7,9 @@ import {
   type VersionItem,
   type PluginDocument,
 } from '@mokidown/sdk';
-import { decodeDocument, sha256 } from '../domain/engine.mjs';
+import { decodeDocument, sha256 } from '../domain/engine.js';
+import type { Snapshot } from '../domain/protocol.js';
 import { SyncService } from '../services/sync.service.js';
-
-interface Snapshot {
-  rev: number;
-  updatedAt?: number | string;
-  message?: string;
-  deleted?: boolean;
-  content?: string;
-  checksum: string;
-  compressed?: boolean;
-  size: number;
-}
 
 interface Resolution {
   fileId: string;
@@ -60,7 +50,7 @@ export class VersionController {
       content = await decodeDocument(detail.data);
     else {
       // Compatibility fallback contains the requested snapshot, never the head.
-      const stored = await sdk.storage.get(historyKey(target.fileId)).catch(() => null);
+      const stored = await sdk.storage.get<Snapshot[]>(historyKey(target.fileId)).catch(() => null);
       const cached = Array.isArray(stored)
         ? stored.find((entry) => entry.rev === payload.rev)
         : null;
@@ -91,7 +81,7 @@ export class VersionController {
     if (!targetPath) return;
     /** 统一文件路径的分隔符以匹配工作区路径。 */
     const normalize = (value: string) => String(value || '').replace(/\\/g, '/');
-    const record = Object.entries<{ path: string }>(engine.state?.files || {}).find(
+    const record = Object.entries(engine.state?.files || {}).find(
       ([, file]) =>
         file.path &&
         (normalize(file.path) === normalize(targetPath) ||
@@ -150,7 +140,7 @@ export class VersionController {
       ? documents.find((entry) => entry.id === args.documentId)
       : documents.find((entry) => entry.active);
     if (!document?.relativePath || !document.path) return;
-    const entry = Object.entries<{ path: string }>(engine.state.conflicts).find(
+    const entry = Object.entries(engine.state.conflicts).find(
       ([, conflict]) => conflict.path === document.relativePath,
     );
     if (!entry) return;
@@ -200,7 +190,7 @@ export class VersionController {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     if (sdk.signal.aborted) return;
-    if (engine.running) engine.cancelCycle?.();
+    if (engine.running) engine.cancelCycle();
     const grace = Date.now() + 5000;
     while (engine.running && !sdk.signal.aborted && Date.now() < grace) {
       await new Promise((resolve) => setTimeout(resolve, 100));

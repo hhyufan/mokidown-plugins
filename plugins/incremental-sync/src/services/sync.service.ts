@@ -5,7 +5,7 @@ import {
   type PluginApi,
   type OnModuleDestroy,
 } from '@mokidown/sdk';
-import { createSession } from './session.mjs';
+import { createSession } from './session.js';
 
 @Injectable()
 export class SyncService implements OnModuleDestroy {
